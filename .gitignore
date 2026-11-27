@@ -1,0 +1,25 @@
+# Secrets - never commit
+firmware/**/secrets.h
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
+local.properties
+
+# Flutter / Android build output
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/pubspec.lock
+app/android/
+app/test/
+*.apk
+*.aab
+*.iml
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,2 +1,69 @@
-# Sanketak
-IoT accident detection &amp; alert system: ESP8266 + MPU6050 + NEO-6M GPS detects crashes and falls, gives the rider a 15-second "I'm OK" window, then alerts family with the live location via app and WhatsApp. Includes Flutter app, ESP8266 firmware and docs.
+# Sanketak – Smart Road Safety & Automatic Accident Alerts
+
+An IoT module on the vehicle detects a crash or fall and alerts family and emergency contacts with the
+live location. A 15-second **"I'm OK"** window lets the rider cancel false alarms.
+
+**Team:** Ashutosh Yadav · Devanshu · Tanishk Choudhary · Nupur Shree · Prisha Jaggi
+
+## How it works
+
+```
+Vehicle module (ESP8266 + MPU6050 + NEO-6M GPS)
+   │  Wi-Fi via the rider's phone hotspot
+   ▼
+Sanketak server (https://sanketak.floot.app)
+   │  15 s "I'm OK" countdown → accident confirmed
+   ├──► Family app: notification + live location
+   └──► Emergency contacts: automatic WhatsApp with a Google Maps link
+         (optional: reminder + one-tap "Call 112" if nobody responds)
+```
+
+## Repository
+
+| Folder | What's inside |
+|---|---|
+| `app/` | Flutter Android app (live dashboard, accident screen, contacts, trips, alerts, settings) |
+| `firmware/Sanketak_ESP8266/` | Arduino sketch for the NodeMCU ESP8266 |
+| `docs/` | Device API reference and the project presentation |
+| `.github/workflows/` | Builds the Android APK on every push (Actions → Artifacts) |
+
+The web app and backend run on Floot at https://sanketak.floot.app (same accounts as the app).
+
+## Hardware
+
+| Part | Pins (NodeMCU) |
+|---|---|
+| MPU6050 (accelerometer + gyro) | SDA → D2, SCL → D1, VCC → 3V3 |
+| NEO-6M GPS | GPS TX → D7, GPS RX → D8, VCC → 3V3 |
+| 16×2 LCD with I²C backpack | SDA → D2, SCL → D1, VCC → VIN (5 V) |
+| Buzzer | + → D5 |
+| LED | + → D6 via 220 Ω |
+
+All grounds together. Mount the MPU6050 flat, X axis pointing forward.
+
+## Get started
+
+**Android app** – Windows: double-click `app/BUILD_APK.bat`; it finds or installs Flutter, Java and the
+Android SDK and produces `Sanketak.apk`. Or download the APK from the latest GitHub Actions run.
+
+**Firmware**
+1. Arduino IDE → install the *esp8266* board package and the libraries **TinyGPSPlus**,
+   **LiquidCrystal I2C** (Frank de Brabander) and **ArduinoJson** (v7).
+2. In `firmware/Sanketak_ESP8266/`, copy `secrets.h.example` to `secrets.h` and fill in the
+   hotspot name/password and the device key from *App → Settings → Connect the ESP8266*.
+3. Board: **NodeMCU 1.0 (ESP-12E Module)** → Upload. The Serial Monitor (115200) should show
+   `POST /_api/device/telemetry -> 200`.
+
+> `secrets.h` is git-ignored. Never commit a real device key.
+
+## Features
+- Crash detection (impact in g) and fall detection (tilt held for 3 s)
+- 15-second "I'm OK" countdown before contacts are alerted
+- Automatic WhatsApp to emergency contacts with the location; SMS / call shortcuts
+- Optional escalation if nobody responds (reminders + one-tap Call 112)
+- Live speed, lean/pitch, GPS; overspeed alerts
+- Trip history with a driving score out of 100
+- Parked (anti-theft) mode, find-my-vehicle beep, LCD messages
+- Demo ride to try everything without hardware
+
+See [`docs/API.md`](docs/API.md) for the device API.
