@@ -122,15 +122,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               iconColor: C.accent,
               iconBg: C.accentSoft,
               title: 'Emergency contacts',
-              subtitle: 'Who gets the WhatsApp alert with location',
+              subtitle: 'Everyone here gets an automatic WhatsApp with the location',
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContactsScreen(device: d))),
             ),
             const Divider(),
             RowTile(
               icon: Icons.notifications_active_outlined,
               title: 'Phone alerts',
-              subtitle: 'While the app is open it checks every 3 s and opens the accident screen by itself. '
-                  'Alerts with the app closed are the next step (Firebase).',
+              subtitle: 'Add your own number as an emergency contact: after a crash your phone gets a WhatsApp '
+                  'with the location even when this app is closed. While the app is open, the accident screen opens by itself.',
             ),
           ]),
         ),

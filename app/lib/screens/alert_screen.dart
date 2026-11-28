@@ -48,8 +48,8 @@ class _AlertScreenState extends State<AlertScreen> {
     final d = widget.dashboard.value;
     if (d == null) return;
     try {
-      final list = await Api.instance.contacts(d.device.id);
-      if (mounted) setState(() => _contacts = list);
+      final data = await Api.instance.contacts(d.device.id);
+      if (mounted) setState(() => _contacts = data.contacts);
     } catch (_) {}
   }
 
@@ -311,7 +311,6 @@ class _Confirmed extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
               ),
-              if (c.whatsappLinked) const Icon(Icons.check_circle_rounded, color: Colors.white, size: 16),
               const SizedBox(width: S.sm),
               _SmallButton(label: 'WhatsApp', onTap: () => openUrl(context, whatsappLink(c.phone, msg))),
               const SizedBox(width: 6),

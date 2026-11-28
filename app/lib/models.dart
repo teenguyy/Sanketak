@@ -205,3 +205,13 @@ class ScoreRules {
   static const sharpTurn = 4;
   static const overspeedMinute = 2;
 }
+
+class ContactsData {
+  ContactsData.fromJson(Map<String, dynamic> j)
+      : contacts = (j['contacts'] as List).map((c) => Contact.fromJson(c)).toList(),
+        whatsappReady = j['whatsappReady'] == true;
+  final List<Contact> contacts;
+
+  /// true when the server WhatsApps every contact automatically (Whapi connected).
+  final bool whatsappReady;
+}

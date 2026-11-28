@@ -190,10 +190,13 @@ class Api {
   }
 
   // ---------------- Emergency contacts ----------------
-  Future<List<Contact>> contacts(int deviceId) async {
+  Future<ContactsData> contacts(int deviceId) async {
     final data = await get('contacts/list', {'deviceId': '$deviceId'});
-    return (data['contacts'] as List).map((c) => Contact.fromJson(c)).toList();
+    return ContactsData.fromJson(data);
   }
+
+  /// Sends a test WhatsApp to one contact (checks automatic delivery works).
+  Future<void> testContact(int contactId) => post('contacts/test', {'contactId': contactId});
 
   Future<void> addContact(int deviceId, String name, String phone, String relation) =>
       post('contacts/save', {

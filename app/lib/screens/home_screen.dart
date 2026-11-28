@@ -425,7 +425,7 @@ class _SafetyChecklist extends StatefulWidget {
 }
 
 class _SafetyChecklistState extends State<_SafetyChecklist> {
-  List<Contact>? _contacts;
+  ContactsData? _data;
 
   @override
   void initState() {
@@ -435,8 +435,8 @@ class _SafetyChecklistState extends State<_SafetyChecklist> {
 
   Future<void> _load() async {
     try {
-      final list = await Api.instance.contacts(widget.device.id);
-      if (mounted) setState(() => _contacts = list);
+      final data = await Api.instance.contacts(widget.device.id);
+      if (mounted) setState(() => _data = data);
     } catch (_) {}
   }
 
@@ -447,10 +447,10 @@ class _SafetyChecklistState extends State<_SafetyChecklist> {
 
   @override
   Widget build(BuildContext context) {
-    final list = _contacts;
-    if (list == null) return const SizedBox.shrink();
-    final linked = list.where((c) => c.whatsappLinked).length;
-    if (linked > 0) return const SizedBox.shrink();
+    final data = _data;
+    if (data == null) return const SizedBox.shrink();
+    final list = data.contacts;
+    if (data.whatsappReady && list.isNotEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: S.lg),
       child: FadeIn(
@@ -467,8 +467,8 @@ class _SafetyChecklistState extends State<_SafetyChecklist> {
                 const SizedBox(height: 2),
                 Text(
                   list.isEmpty
-                      ? 'Add emergency contacts and turn on auto WhatsApp.'
-                      : 'Auto WhatsApp: 0 of ${list.length} contact${list.length == 1 ? '' : 's'} linked. Tap to set up.',
+                      ? 'Add emergency contacts (add your own number too) so they get a WhatsApp with the location.'
+                      : 'Automatic WhatsApp is not connected on the server yet.',
                   style: const TextStyle(fontSize: 12.5, color: C.muted),
                 ),
               ]),
