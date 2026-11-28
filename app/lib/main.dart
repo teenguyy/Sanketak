@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
@@ -102,7 +103,9 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tab = 0;
   Device? _device;
+  List<Device> _devices = const [];
   bool _loading = true;
+  static const _selectedKey = 'selected_device';
   String? _error;
 
   final ValueNotifier<Dashboard?> _dash = ValueNotifier(null);
@@ -131,6 +134,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (_foreground) _refresh();
   }
 
+  /// Picks the vehicle remembered on this phone (or the first one).
+  Future<Device?> _pick(List<Device> devices) async {
+    if (devices.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final id = prefs.getInt(_selectedKey);
+    return devices.firstWhere((d) => d.id == id, orElse: () => devices.first);
+  }
+
   Future<void> _loadDevice() async {
     setState(() {
       _loading = true;
@@ -138,8 +149,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     });
     try {
       final devices = await Api.instance.myDevices();
+      final picked = await _pick(devices);
       if (!mounted) return;
-      setState(() => _device = devices.isEmpty ? null : devices.first);
+      setState(() {
+        _devices = devices;
+        _device = picked;
+      });
       if (_device != null) _startPolling();
     } on ApiException catch (e) {
       if (e.isUnauthenticated) {
@@ -152,6 +167,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Switch the vehicle every screen shows (remembered on this phone).
+  Future<void> _selectDevice(int id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_selectedKey, id);
+    final next = _devices.firstWhere((d) => d.id == id, orElse: () => _devices.first);
+    if (!mounted) return;
+    setState(() {
+      _device = next;
+      _tab = 0;
+      _alertShownFor = null;
+    });
+    _dash.value = null;
+    _startPolling();
   }
 
   void _startPolling() {
@@ -197,7 +227,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Future<void> _deviceChanged() async {
     try {
       final devices = await Api.instance.myDevices();
-      if (mounted && devices.isNotEmpty) setState(() => _device = devices.first);
+      Device? current;
+      for (final d in devices) {
+        if (d.id == _device?.id) current = d;
+      }
+      if (mounted && devices.isNotEmpty) {
+        setState(() {
+          _devices = devices;
+          _device = current ?? devices.first;
+        });
+      }
     } catch (_) {}
     await _refresh();
   }
@@ -215,14 +254,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     final device = _device!;
     final pages = [
-      HomeScreen(dashboard: _dash, onRefresh: _refresh, onOpenAlert: () {
+      HomeScreen(key: ValueKey('home-${device.id}'), dashboard: _dash, onRefresh: _refresh, onOpenAlert: () {
         _alertShownFor = null;
         final d = _dash.value;
         if (d != null) _maybeOpenAlert(d);
       }),
-      TripsScreen(deviceId: device.id, speedLimit: device.speedLimitKmh),
-      AlertsScreen(deviceId: device.id),
-      SettingsScreen(user: widget.user, device: device, onLogout: widget.onLogout, onChanged: _deviceChanged),
+      TripsScreen(key: ValueKey('trips-${device.id}'), deviceId: device.id, speedLimit: device.speedLimitKmh),
+      AlertsScreen(key: ValueKey('alerts-${device.id}'), deviceId: device.id),
+      SettingsScreen(
+        key: ValueKey('settings-${device.id}'),
+        user: widget.user,
+        device: device,
+        devices: _devices,
+        onSelectDevice: _selectDevice,
+        onLogout: widget.onLogout,
+        onChanged: _deviceChanged,
+      ),
     ];
 
     return Scaffold(

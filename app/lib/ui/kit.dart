@@ -404,59 +404,124 @@ class CountdownRing extends StatelessWidget {
   }
 }
 
-/// Simple route drawing from GPS points, coloured by speed.
+/// Trip route drawn on OpenStreetMap tiles, coloured by speed
+/// (green = within limit, orange = over the limit).
 class RouteSketch extends StatelessWidget {
   const RouteSketch({super.key, required this.points, required this.speedLimit, this.height = 200});
   final List<TripPoint> points;
   final int speedLimit;
   final double height;
+
+  static const _tile = 256.0;
+  static const _pad = 28.0;
+  static double _wx(double lng, int z) => (lng + 180) / 360 * _tile * math.pow(2, z);
+  static double _wy(double lat, int z) {
+    final r = lat * math.pi / 180;
+    return (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * _tile * math.pow(2, z);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: height,
-      decoration: BoxDecoration(color: C.soft, borderRadius: BorderRadius.circular(18)),
-      child: points.length < 2
-          ? const Center(child: Text('Not enough GPS points to draw the route', style: TextStyle(color: C.muted)))
-          : CustomPaint(painter: _RoutePainter(points, speedLimit), size: Size.infinite),
+    if (points.length < 2) {
+      return Container(
+        height: height,
+        decoration: BoxDecoration(color: C.soft, borderRadius: BorderRadius.circular(18)),
+        child: const Center(child: Text('Not enough GPS points to draw the route', style: TextStyle(color: C.muted))),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: SizedBox(
+        height: height,
+        child: LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth, h = height;
+          double minLat = points.first.lat, maxLat = minLat, minLng = points.first.lng, maxLng = minLng;
+          for (final p in points) {
+            minLat = math.min(minLat, p.lat);
+            maxLat = math.max(maxLat, p.lat);
+            minLng = math.min(minLng, p.lng);
+            maxLng = math.max(maxLng, p.lng);
+          }
+          var z = 18;
+          while (z > 2 &&
+              (_wx(maxLng, z) - _wx(minLng, z) > w - 2 * _pad || _wy(minLat, z) - _wy(maxLat, z) > h - 2 * _pad)) {
+            z--;
+          }
+          final cx = (_wx(minLng, z) + _wx(maxLng, z)) / 2;
+          final cy = (_wy(minLat, z) + _wy(maxLat, z)) / 2;
+          final left = cx - w / 2, top = cy - h / 2;
+          final n = math.pow(2, z).toInt();
+          final tiles = <Widget>[];
+          for (var tx = (left / _tile).floor(); tx <= ((left + w) / _tile).floor(); tx++) {
+            for (var ty = (top / _tile).floor(); ty <= ((top + h) / _tile).floor(); ty++) {
+              if (ty < 0 || ty >= n) continue;
+              final wx = ((tx % n) + n) % n;
+              tiles.add(Positioned(
+                left: tx.toDouble() * _tile - left,
+                top: ty.toDouble() * _tile - top,
+                width: _tile,
+                height: _tile,
+                child: Image.network(
+                  'https://tile.openstreetmap.org/$z/$wx/$ty.png',
+                  headers: const {'User-Agent': 'Sanketak/2.0 (college road-safety project)'},
+                  fit: BoxFit.fill,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ));
+            }
+          }
+          final xy = [for (final p in points) Offset(_wx(p.lng, z) - left, _wy(p.lat, z) - top)];
+          return Stack(children: [
+            Positioned.fill(child: Container(color: C.soft)),
+            ...tiles,
+            Positioned.fill(child: CustomPaint(painter: _RoutePainter(xy, points, speedLimit))),
+            Positioned(
+              right: 6,
+              bottom: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(color: const Color(0xD9FFFFFF), borderRadius: BorderRadius.circular(6)),
+                child: const Text('© OpenStreetMap', style: TextStyle(fontSize: 10, color: C.muted)),
+              ),
+            ),
+          ]);
+        }),
+      ),
     );
   }
 }
 
 class _RoutePainter extends CustomPainter {
-  _RoutePainter(this.points, this.limit);
+  _RoutePainter(this.xy, this.points, this.limit);
+  final List<Offset> xy;
   final List<TripPoint> points;
   final int limit;
   @override
   void paint(Canvas canvas, Size size) {
-    double minLat = points.first.lat, maxLat = minLat, minLng = points.first.lng, maxLng = minLng;
-    for (final p in points) {
-      minLat = math.min(minLat, p.lat);
-      maxLat = math.max(maxLat, p.lat);
-      minLng = math.min(minLng, p.lng);
-      maxLng = math.max(maxLng, p.lng);
+    final halo = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 9
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final path = Path()..moveTo(xy.first.dx, xy.first.dy);
+    for (final o in xy.skip(1)) {
+      path.lineTo(o.dx, o.dy);
     }
-    const pad = 24.0;
-    final w = size.width - pad * 2, h = size.height - pad * 2;
-    final latSpan = math.max(maxLat - minLat, 1e-6), lngSpan = math.max(maxLng - minLng, 1e-6);
-    final scale = math.min(w / lngSpan, h / latSpan);
-    final ox = pad + (w - lngSpan * scale) / 2, oy = pad + (h - latSpan * scale) / 2;
-    Offset at(TripPoint p) => Offset(ox + (p.lng - minLng) * scale, oy + (maxLat - p.lat) * scale);
-
-    for (var i = 1; i < points.length; i++) {
-      final over = points[i].speedKmh > limit;
+    canvas.drawPath(path, halo);
+    for (var i = 1; i < xy.length; i++) {
       canvas.drawLine(
-        at(points[i - 1]),
-        at(points[i]),
+        xy[i - 1],
+        xy[i],
         Paint()
-          ..color = over ? C.red : C.text
-          ..strokeWidth = 4
+          ..color = points[i].speedKmh > limit ? C.accent : C.green
+          ..strokeWidth = 5
           ..strokeCap = StrokeCap.round,
       );
     }
-    canvas.drawCircle(at(points.first), 7, Paint()..color = C.green);
-    canvas.drawCircle(at(points.first), 3, Paint()..color = Colors.white);
-    canvas.drawCircle(at(points.last), 7, Paint()..color = C.accent);
-    canvas.drawCircle(at(points.last), 3, Paint()..color = Colors.white);
+    canvas.drawCircle(xy.first, 8, Paint()..color = Colors.white);
+    canvas.drawCircle(xy.first, 8, Paint()..color = C.text..style = PaintingStyle.stroke..strokeWidth = 3);
+    canvas.drawCircle(xy.last, 9, Paint()..color = C.text);
+    canvas.drawCircle(xy.last, 3.5, Paint()..color = Colors.white);
   }
 
   @override

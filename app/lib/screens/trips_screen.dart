@@ -169,9 +169,9 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
               FadeIn(child: RouteSketch(points: d.points, speedLimit: widget.speedLimit, height: 230)),
               const SizedBox(height: S.sm),
               const Row(children: [
-                _Legend(color: C.text, text: 'Within limit'),
+                _Legend(color: C.green, text: 'Within limit'),
                 SizedBox(width: S.lg),
-                _Legend(color: C.red, text: 'Over limit'),
+                _Legend(color: C.accent, text: 'Over limit'),
               ]),
               const SizedBox(height: S.lg),
               SCard(

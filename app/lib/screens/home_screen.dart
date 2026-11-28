@@ -8,6 +8,7 @@ import '../api.dart';
 import '../models.dart';
 import '../ui/kit.dart';
 import '../ui/theme.dart';
+import 'contacts_screen.dart';
 
 /// Live screen: speed, tilt, GPS, current trip and quick actions.
 class HomeScreen extends StatelessWidget {
@@ -37,6 +38,7 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: S.lg),
                 _AlertBanner(alert: alert, onTap: alert.isAccident ? onOpenAlert : null),
               ],
+              _SafetyChecklist(device: dev),
               const SizedBox(height: S.lg),
               FadeIn(child: _SpeedCard(device: dev)),
               const SizedBox(height: S.md),
@@ -409,6 +411,72 @@ class _Action extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12, color: active ? const Color(0xB3FFFFFF) : C.muted)),
       ]),
+    );
+  }
+}
+
+/// Shows what is still missing for accident alerts to go out on their own.
+/// Hidden once at least one emergency contact has auto WhatsApp linked.
+class _SafetyChecklist extends StatefulWidget {
+  const _SafetyChecklist({required this.device});
+  final Device device;
+  @override
+  State<_SafetyChecklist> createState() => _SafetyChecklistState();
+}
+
+class _SafetyChecklistState extends State<_SafetyChecklist> {
+  List<Contact>? _contacts;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final list = await Api.instance.contacts(widget.device.id);
+      if (mounted) setState(() => _contacts = list);
+    } catch (_) {}
+  }
+
+  Future<void> _openContacts() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContactsScreen(device: widget.device)));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _contacts;
+    if (list == null) return const SizedBox.shrink();
+    final linked = list.where((c) => c.whatsappLinked).length;
+    if (linked > 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: S.lg),
+      child: FadeIn(
+        child: SCard(
+          color: C.accentSoft,
+          onTap: _openContacts,
+          child: Row(children: [
+            const IconBubble(Icons.chat_bubble_outline_rounded, color: C.accent, bg: Colors.white),
+            const SizedBox(width: S.md),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Finish setup so alerts go out automatically',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(
+                  list.isEmpty
+                      ? 'Add emergency contacts and turn on auto WhatsApp.'
+                      : 'Auto WhatsApp: 0 of ${list.length} contact${list.length == 1 ? '' : 's'} linked. Tap to set up.',
+                  style: const TextStyle(fontSize: 12.5, color: C.muted),
+                ),
+              ]),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: C.accent),
+          ]),
+        ),
+      ),
     );
   }
 }

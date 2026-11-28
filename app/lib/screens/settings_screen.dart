@@ -11,11 +11,15 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.user,
     required this.device,
+    required this.devices,
+    required this.onSelectDevice,
     required this.onLogout,
     required this.onChanged,
   });
   final AppUser user;
   final Device device;
+  final List<Device> devices;
+  final Future<void> Function(int id) onSelectDevice;
   final Future<void> Function() onLogout;
   final Future<void> Function() onChanged;
   @override
@@ -68,6 +72,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _confirmLogout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Log out?'),
+        content: const Text('This phone will stop showing live data and accident alerts until you log in again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Log out', style: TextStyle(color: C.red)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await widget.onLogout();
+  }
+
+  Future<void> _addVehicle() async {
+    final added = await showModalBottomSheet<Device>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => const _AddVehicleSheet(),
+    );
+    if (added == null) return;
+    if (mounted) toast(context, '${added.name} added. Flash its own device key into its ESP8266.');
+    await widget.onChanged();
+    await widget.onSelectDevice(added.id);
   }
 
   @override
@@ -145,6 +179,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                       ]),
                     ),
+            ),
+          ]),
+        ),
+
+        const SectionLabel('Vehicles'),
+        SCard(
+          padding: const EdgeInsets.symmetric(horizontal: S.lg, vertical: S.xs),
+          child: Column(children: [
+            for (final v in widget.devices) ...[
+              RowTile(
+                icon: Icons.two_wheeler_rounded,
+                iconColor: v.id == d.id ? C.accent : C.text,
+                iconBg: v.id == d.id ? C.accentSoft : C.soft,
+                title: v.name,
+                subtitle: (v.riderName ?? '').isEmpty ? 'No rider name' : 'Rider: ${v.riderName}',
+                trailing: v.id == d.id
+                    ? const Pill('Showing', color: C.green, bg: C.greenSoft, icon: Icons.check_rounded)
+                    : const Text('Switch', style: TextStyle(fontWeight: FontWeight.w700, color: C.muted)),
+                onTap: v.id == d.id
+                    ? null
+                    : () async {
+                        await widget.onSelectDevice(v.id);
+                      },
+              ),
+              const Divider(),
+            ],
+            RowTile(
+              icon: Icons.add_rounded,
+              title: 'Add another vehicle',
+              subtitle: 'Each vehicle has its own module, key, contacts and trips',
+              onTap: _addVehicle,
             ),
           ]),
         ),
@@ -232,7 +297,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: Icons.person_outline_rounded,
             title: widget.user.displayName.isEmpty ? 'Account' : widget.user.displayName,
             subtitle: widget.user.email,
-            trailing: TextButton(onPressed: widget.onLogout, child: const Text('Log out', style: TextStyle(color: C.red))),
+            trailing: TextButton(onPressed: _confirmLogout, child: const Text('Log out', style: TextStyle(color: C.red))),
           ),
         ),
         const SizedBox(height: S.xxl),
@@ -305,6 +370,75 @@ class _KeyRow extends StatelessWidget {
           icon: const Icon(Icons.copy_rounded, size: 18, color: C.muted),
           onPressed: onCopy,
         ),
+      ]),
+    );
+  }
+}
+
+class _AddVehicleSheet extends StatefulWidget {
+  const _AddVehicleSheet();
+  @override
+  State<_AddVehicleSheet> createState() => _AddVehicleSheetState();
+}
+
+class _AddVehicleSheetState extends State<_AddVehicleSheet> {
+  final _name = TextEditingController();
+  final _rider = TextEditingController();
+  final _phone = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _rider.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_name.text.trim().isEmpty) {
+      toast(context, 'Give the vehicle a name', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final d = await Api.instance.createDevice(_name.text.trim(), _rider.text.trim(), _phone.text.trim());
+      if (mounted) Navigator.pop(context, d);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } catch (_) {
+      if (mounted) toast(context, 'No internet connection?', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(24, 0, 24, MediaQuery.of(context).viewInsets.bottom + 24),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Add a vehicle', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: S.lg),
+        TextField(
+          controller: _name,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Vehicle name', hintText: "e.g. Papa's bike"),
+        ),
+        const SizedBox(height: S.md),
+        TextField(
+          controller: _rider,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: "Rider's name"),
+        ),
+        const SizedBox(height: S.md),
+        TextField(
+          controller: _phone,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: "Rider's phone", hintText: '+91 98765 43210'),
+        ),
+        const SizedBox(height: S.xl),
+        FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Adding…' : 'Add vehicle')),
       ]),
     );
   }
