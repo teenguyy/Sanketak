@@ -34,7 +34,8 @@ class Device {
         satellites = _i(j['satellites']),
         demoUntil = _dt(j['demoUntil']),
         escalationEnabled = j['escalationEnabled'] == true,
-        escalationMinutes = _i(j['escalationMinutes'], 5);
+        escalationMinutes = _i(j['escalationMinutes'], 5),
+        guardianTelegram = j['guardianTelegramChatId'] != null;
 
   final int id;
   final String name;
@@ -57,6 +58,9 @@ class Device {
   final DateTime? demoUntil;
   final bool escalationEnabled;
   final int escalationMinutes;
+
+  /// The guardian's Telegram is connected (ride + crash alerts on the phone).
+  final bool guardianTelegram;
 
   String get rider => (riderName != null && riderName!.trim().isNotEmpty) ? riderName!.trim() : name;
   String get riderFirstName => rider.split(' ').first;
@@ -190,12 +194,14 @@ class Contact {
         name = j['name'] ?? '',
         phone = j['phone'] ?? '',
         relation = j['relation'],
-        whatsappLinked = j['whatsappVerifiedAt'] != null;
+        whatsappLinked = j['whatsappVerifiedAt'] != null,
+        telegramLinked = j['telegramChatId'] != null;
   final int id;
   final String name;
   final String phone;
   final String? relation;
   final bool whatsappLinked;
+  final bool telegramLinked;
 }
 
 /// Same rule as the backend: start at 100, take points off per risky event.
@@ -209,9 +215,15 @@ class ScoreRules {
 class ContactsData {
   ContactsData.fromJson(Map<String, dynamic> j)
       : contacts = (j['contacts'] as List).map((c) => Contact.fromJson(c)).toList(),
-        whatsappReady = j['whatsappReady'] == true;
+        whatsappReady = j['whatsappReady'] == true,
+        telegramReady = j['telegramReady'] == true;
   final List<Contact> contacts;
 
   /// true when the server WhatsApps every contact automatically (Whapi connected).
   final bool whatsappReady;
+
+  /// true when Telegram alerts are set up on the server.
+  final bool telegramReady;
+
+  bool reaches(Contact c) => whatsappReady || (telegramReady && c.telegramLinked);
 }

@@ -195,6 +195,15 @@ class Api {
     return ContactsData.fromJson(data);
   }
 
+  /// A t.me link that connects Telegram to a contact ("contact") or to the guardian ("guardian").
+  Future<String> telegramLink({int? contactId, int? deviceId}) async {
+    final data = await post(
+      'telegram/link',
+      contactId != null ? {'kind': 'contact', 'contactId': contactId} : {'kind': 'guardian', 'deviceId': deviceId},
+    );
+    return data['url'] as String;
+  }
+
   /// Sends a test WhatsApp to one contact (checks automatic delivery works).
   Future<void> testContact(int contactId) => post('contacts/test', {'contactId': contactId});
 

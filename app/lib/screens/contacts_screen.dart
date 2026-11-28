@@ -18,7 +18,7 @@ class ContactsScreen extends StatefulWidget {
 
 class _ContactsScreenState extends State<ContactsScreen> {
   List<Contact>? _contacts;
-  bool _ready = false;
+  ContactsData? _data;
   int? _testing;
   String? _error;
 
@@ -33,7 +33,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
       final data = await Api.instance.contacts(widget.device.id);
       if (mounted) setState(() {
         _contacts = data.contacts;
-        _ready = data.whatsappReady;
+        _data = data;
         _error = null;
       });
     } catch (e) {
@@ -49,7 +49,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
     );
     if (added == true) {
       await _load();
-      if (mounted) toast(context, 'Contact added. Tap "Send test" to check WhatsApp delivery.');
+      if (mounted) toast(context, 'Contact added. Now tap "Connect Telegram" and send them the link.');
     }
   }
 
@@ -74,6 +74,21 @@ class _ContactsScreenState extends State<ContactsScreen> {
       await _load();
     } catch (e) {
       if (mounted) toast(context, e is ApiException ? e.message : 'Could not remove', error: true);
+    }
+  }
+
+  Future<void> _connectTelegram(Contact c) async {
+    setState(() => _testing = c.id);
+    try {
+      final url = await Api.instance.telegramLink(contactId: c.id);
+      final msg = 'Sanketak accident alerts: please open this link and tap Start, so you get an alert with my live '
+          'location if I ever have an accident: $url';
+      if (mounted) await openUrl(context, whatsappLink(c.phone, msg));
+      if (mounted) toast(context, 'Send it to ${c.name}. When they tap Start, pull down here to refresh.');
+    } catch (e) {
+      if (mounted) toast(context, e is ApiException ? e.message : 'Could not make the link', error: true);
+    } finally {
+      if (mounted) setState(() => _testing = null);
     }
   }
 
@@ -109,9 +124,8 @@ class _ContactsScreenState extends State<ContactsScreen> {
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 120), children: [
           const Text(
-            'When a crash is confirmed, every contact here gets a WhatsApp with the alert and live location '
-            'automatically — they don\'t need to install anything. Add your own number too, so your phone rings '
-            'even when the app is closed.',
+            'When a crash is confirmed, every contact connected on Telegram gets the alert with a live location pin, '
+            'automatically. Each contact connects once: tap "Connect Telegram", send them the link, they tap Start.',
             style: TextStyle(color: C.muted, height: 1.4),
           ),
           const SizedBox(height: S.lg),
@@ -135,9 +149,11 @@ class _ContactsScreenState extends State<ContactsScreen> {
                 child: FadeIn(
                   child: _ContactCard(
                     contact: c,
-                    ready: _ready,
-                    testing: _testing == c.id,
+                    reached: _data?.reaches(c) ?? false,
+                    telegramReady: _data?.telegramReady ?? false,
+                    busy: _testing == c.id,
                     onTest: () => _test(c),
+                    onConnect: () => _connectTelegram(c),
                     onRemove: () => _remove(c),
                   ),
                 ),
@@ -156,15 +172,19 @@ class _ContactsScreenState extends State<ContactsScreen> {
 class _ContactCard extends StatelessWidget {
   const _ContactCard({
     required this.contact,
-    required this.ready,
-    required this.testing,
+    required this.reached,
+    required this.telegramReady,
+    required this.busy,
     required this.onTest,
+    required this.onConnect,
     required this.onRemove,
   });
   final Contact contact;
-  final bool ready;
-  final bool testing;
+  final bool reached;
+  final bool telegramReady;
+  final bool busy;
   final VoidCallback onTest;
+  final VoidCallback onConnect;
   final VoidCallback onRemove;
   @override
   Widget build(BuildContext context) {
@@ -203,23 +223,26 @@ class _ContactCard extends StatelessWidget {
         ]),
         const SizedBox(height: S.sm),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(color: ready ? C.greenSoft : C.soft, borderRadius: BorderRadius.circular(12)),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(color: reached ? C.greenSoft : C.soft, borderRadius: BorderRadius.circular(12)),
           child: Row(children: [
-            Icon(ready ? Icons.check_circle_rounded : Icons.info_outline_rounded,
-                size: 18, color: ready ? C.green : C.muted),
+            Icon(reached ? Icons.check_circle_rounded : Icons.send_rounded, size: 18, color: reached ? C.green : C.muted),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                ready ? 'Auto WhatsApp on' : 'Auto WhatsApp not connected on the server yet',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ready ? C.green : C.muted),
+                reached
+                    ? (c.telegramLinked ? 'Telegram connected' : 'Auto WhatsApp on')
+                    : telegramReady
+                        ? 'Not connected yet'
+                        : 'Telegram alerts not set up on the server yet',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: reached ? C.green : C.muted),
               ),
             ),
-            if (ready)
+            if (reached || telegramReady)
               TextButton(
-                onPressed: testing ? null : onTest,
+                onPressed: busy ? null : (reached ? onTest : onConnect),
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                child: Text(testing ? 'Sending…' : 'Send test'),
+                child: Text(busy ? 'Wait…' : (reached ? 'Send test' : 'Connect Telegram')),
               ),
           ]),
         ),

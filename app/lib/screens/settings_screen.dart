@@ -74,6 +74,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _connectGuardian() async {
+    try {
+      final url = await Api.instance.telegramLink(deviceId: widget.device.id);
+      if (mounted) await openUrl(context, url);
+      if (mounted) toast(context, 'Tap Start in Telegram. You will get a confirmation message there.');
+      await widget.onChanged();
+    } catch (e) {
+      if (mounted) toast(context, e is ApiException ? e.message : 'Could not open Telegram', error: true);
+    }
+  }
+
   Future<void> _confirmLogout() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -128,9 +139,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const Divider(),
             RowTile(
               icon: Icons.notifications_active_outlined,
-              title: 'Phone alerts',
-              subtitle: 'Add your own number as an emergency contact: after a crash your phone gets a WhatsApp '
-                  'with the location even when this app is closed. While the app is open, the accident screen opens by itself.',
+              iconColor: d.guardianTelegram ? C.green : C.accent,
+              iconBg: d.guardianTelegram ? C.greenSoft : C.accentSoft,
+              title: d.guardianTelegram ? 'Telegram alerts: on' : 'Get alerts on this phone',
+              subtitle: d.guardianTelegram
+                  ? 'Ride started / finished, overspeed and crash alerts ring on your Telegram, even with this app closed.'
+                  : 'Tap to connect Telegram: ride started / finished, overspeed and crash alerts with location, even when this app is closed.',
+              trailing: Text(d.guardianTelegram ? 'Reconnect' : 'Connect',
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: C.accent)),
+              onTap: _connectGuardian,
             ),
           ]),
         ),

@@ -440,6 +440,12 @@ class _SafetyChecklistState extends State<_SafetyChecklist> {
     } catch (_) {}
   }
 
+  @override
+  void didUpdateWidget(covariant _SafetyChecklist old) {
+    super.didUpdateWidget(old);
+    if (old.device.guardianTelegram != widget.device.guardianTelegram) _load();
+  }
+
   Future<void> _openContacts() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContactsScreen(device: widget.device)));
     await _load();
@@ -450,7 +456,9 @@ class _SafetyChecklistState extends State<_SafetyChecklist> {
     final data = _data;
     if (data == null) return const SizedBox.shrink();
     final list = data.contacts;
-    if (data.whatsappReady && list.isNotEmpty) return const SizedBox.shrink();
+    final reached = list.where(data.reaches).length;
+    final guardianOk = widget.device.guardianTelegram;
+    if (reached > 0 && guardianOk) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: S.lg),
       child: FadeIn(
@@ -466,9 +474,11 @@ class _SafetyChecklistState extends State<_SafetyChecklist> {
                     style: TextStyle(fontWeight: FontWeight.w800)),
                 const SizedBox(height: 2),
                 Text(
-                  list.isEmpty
-                      ? 'Add emergency contacts (add your own number too) so they get a WhatsApp with the location.'
-                      : 'Automatic WhatsApp is not connected on the server yet.',
+                  !guardianOk
+                      ? 'Connect your Telegram (Settings) to get ride and crash alerts on this phone, even with the app closed.'
+                      : list.isEmpty
+                          ? 'Add emergency contacts and connect their Telegram.'
+                          : '$reached of ${list.length} contacts connected on Telegram. Tap to send them their link.',
                   style: const TextStyle(fontSize: 12.5, color: C.muted),
                 ),
               ]),
