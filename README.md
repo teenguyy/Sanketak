@@ -1,9 +1,21 @@
+<p align="center"><img src="app/assets/logo.png" width="120" alt="Sanketak logo"></p>
+
 # Sanketak – Smart Road Safety & Automatic Accident Alerts
 
 An IoT module on the vehicle detects a crash or fall and alerts family and emergency contacts with the
 live location. A 15-second **"I'm OK"** window lets the rider cancel false alarms.
 
-**Team:** Ashutosh Yadav · Devanshu · Tanishk Choudhary · Nupur Shree · Prisha Jaggi
+## Team
+
+| # | Name |
+|---|---|
+| 1 | Ashutosh Yadav |
+| 2 | Devanshu |
+| 3 | Tanishk Choudhary |
+| 4 | Nupur Shree |
+| 5 | Prisha Jaggi |
+
+B.Tech CSE (AI & ML), K.R. Mangalam University · Guide: Neeraj Kumar · 2026–27
 
 ## How it works
 
@@ -14,7 +26,7 @@ Vehicle module (ESP8266 + MPU6050 + NEO-6M GPS)
 Sanketak server (https://sanketak.floot.app)
    │  15 s "I'm OK" countdown → accident confirmed
    ├──► Family app: notification + live location
-   └──► Emergency contacts: automatic WhatsApp with a Google Maps link
+   └──► Guardian + emergency contacts: Telegram alert with a live location pin
          (optional: reminder + one-tap "Call 112" if nobody responds)
 ```
 
@@ -25,7 +37,7 @@ Sanketak server (https://sanketak.floot.app)
 | `app/` | Flutter Android app (live dashboard, accident screen, contacts, trips, alerts, settings) |
 | `firmware/Sanketak_ESP8266/` | Arduino sketch for the NodeMCU ESP8266 |
 | `docs/` | Device API reference and the project presentation |
-| `.github/workflows/` | Builds the Android APK on every push (Actions → Artifacts) |
+| `.github/workflows/` | Builds the Android APK on every push; the latest APK is on the `apk` branch |
 
 The web app and backend run on Floot at https://sanketak.floot.app (same accounts as the app).
 
@@ -44,7 +56,7 @@ All grounds together. Mount the MPU6050 flat, X axis pointing forward.
 ## Get started
 
 **Android app** – Windows: double-click `app/BUILD_APK.bat`; it finds or installs Flutter, Java and the
-Android SDK and produces `Sanketak.apk`. Or download the APK from the latest GitHub Actions run.
+Android SDK and produces `Sanketak.apk`. Or download the ready APK from the [`apk` branch](../../tree/apk).
 
 **Firmware**
 1. Arduino IDE → install the *esp8266* board package and the libraries **TinyGPSPlus**,
@@ -59,7 +71,9 @@ Android SDK and produces `Sanketak.apk`. Or download the APK from the latest Git
 ## Features
 - Crash detection (impact in g) and fall detection (tilt held for 3 s)
 - 15-second "I'm OK" countdown before contacts are alerted
-- Automatic WhatsApp to emergency contacts with the location; SMS / call shortcuts
+- Automatic Telegram alerts with a live location pin to the guardian and emergency contacts; SMS / WhatsApp / call shortcuts
+- Ride started / finished and overspeed alerts on the guardian's phone, even with the app closed
+- Multiple vehicles per account, first-login welcome intro
 - Optional escalation if nobody responds (reminders + one-tap Call 112)
 - Live speed, lean/pitch, GPS; overspeed alerts
 - Trip history with a driving score out of 100
