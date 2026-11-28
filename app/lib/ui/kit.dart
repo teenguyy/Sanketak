@@ -313,11 +313,9 @@ class BrandMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(color: C.text, borderRadius: BorderRadius.circular(size * 0.3)),
-        child: Icon(Icons.sensors_rounded, color: C.accent, size: size * 0.55),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.226),
+        child: Image.asset('assets/logo.png', width: size, height: size, filterQuality: FilterQuality.high),
       ),
       if (withName) ...[
         SizedBox(height: size * 0.25),

@@ -172,6 +172,8 @@ if (Test-Path "$Project\test\widget_test.dart") { Remove-Item "$Project\test\wid
 Copy-Item "$Project\tool\AndroidManifest.xml" "$Project\android\app\src\main\AndroidManifest.xml" -Force
 & "$flutter\flutter.bat" pub get
 if ($LASTEXITCODE -ne 0) { Fail "flutter pub get fail hua." }
+& "$flutter\flutter.bat" pub run flutter_launcher_icons
+if ($LASTEXITCODE -ne 0) { Fail "App icon nahi ban paya." }
 
 # ---------------------------------------------------------------- 5. Build
 Say "[5/5] APK build ho raha hai (pehli baar 5-10 min)..."

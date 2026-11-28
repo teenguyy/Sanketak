@@ -9,6 +9,7 @@ import 'models.dart';
 import 'screens/alert_screen.dart';
 import 'screens/alerts_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/intro_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/setup_screen.dart';
@@ -37,6 +38,7 @@ class SanketakApp extends StatefulWidget {
 class _SanketakAppState extends State<SanketakApp> {
   AppUser? _user;
   bool _checking = true;
+  bool _introSeen = true;
 
   @override
   void initState() {
@@ -51,10 +53,22 @@ class _SanketakAppState extends State<SanketakApp> {
     } catch (_) {
       user = null;
     }
+    final seen = await IntroScreen.seen();
     if (mounted) {
       setState(() {
         _user = user;
+        _introSeen = seen;
         _checking = false;
+      });
+    }
+  }
+
+  Future<void> _loggedIn(AppUser u) async {
+    final seen = await IntroScreen.seen();
+    if (mounted) {
+      setState(() {
+        _user = u;
+        _introSeen = seen;
       });
     }
   }
@@ -69,8 +83,14 @@ class _SanketakAppState extends State<SanketakApp> {
     final Widget home = _checking
         ? const _Splash()
         : _user == null
-            ? LoginScreen(onLoggedIn: (u) => setState(() => _user = u))
-            : HomeShell(key: ValueKey(_user!.id), user: _user!, onLogout: _logout);
+            ? LoginScreen(onLoggedIn: _loggedIn)
+            : !_introSeen
+                ? IntroScreen(
+                    key: const ValueKey('intro'),
+                    name: _user!.displayName,
+                    onDone: () => setState(() => _introSeen = true),
+                  )
+                : HomeShell(key: ValueKey(_user!.id), user: _user!, onLogout: _logout);
     return MaterialApp(
       title: 'Sanketak',
       debugShowCheckedModeBanner: false,

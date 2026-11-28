@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c1c1f"/><stop offset="1" stop-color="#0b0b0c"/>
+    </linearGradient>
+    <linearGradient id="pin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff7a3d"/><stop offset="1" stop-color="#f04a12"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="232" fill="url(#bg)"/>
+  <g id="mark" transform="translate(512 512) scale(0.84) translate(-512 -532)">
+    <!-- signal waves -->
+    <g fill="none" stroke-linecap="round">
+      <path d="M352 330 A 190 190 0 0 1 672 330" stroke="#ff5a1f" stroke-width="44" opacity="0.95"/>
+      <path d="M268 256 A 300 300 0 0 1 756 256" stroke="#ff5a1f" stroke-width="44" opacity="0.55"/>
+      <path d="M186 184 A 410 410 0 0 1 838 184" stroke="#ff5a1f" stroke-width="44" opacity="0.25"/>
+    </g>
+    <!-- location pin -->
+    <path d="M512 880 C 512 880 330 690 330 578 A 182 182 0 0 1 694 578 C 694 690 512 880 512 880 Z" fill="url(#pin)"/>
+    <circle cx="512" cy="578" r="70" fill="#ffffff"/>
+  </g>
+</svg>
