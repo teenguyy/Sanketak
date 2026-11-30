@@ -35,7 +35,8 @@ Sanketak server (https://sanketak.floot.app)
 | Folder | What's inside |
 |---|---|
 | `app/` | Flutter Android app (live dashboard, accident screen, contacts, trips, alerts, settings) |
-| `firmware/Sanketak_ESP8266/` | Arduino sketch for the NodeMCU ESP8266 |
+| `firmware/Sanketak_ESP8266/` | Arduino sketch for the NodeMCU ESP8266 (the board in our build) |
+| `firmware/Sanketak_ESP32/` | Same firmware for an ESP32 DevKit (network on its own core, so detection never pauses) |
 | `docs/` | Device API reference and the project presentation |
 | `.github/workflows/` | Builds the Android APK on every push; the latest APK is on the `apk` branch |
 
@@ -53,6 +54,9 @@ The web app and backend run on Floot at https://sanketak.floot.app (same account
 
 All grounds together. Mount the MPU6050 flat, X axis pointing forward.
 
+**Using an ESP32 DevKit instead?** SDA → GPIO21, SCL → GPIO22, GPS TX → GPIO16, GPS RX → GPIO17,
+buzzer → GPIO25, LED → GPIO26. Board: *ESP32 Dev Module*. Use `firmware/Sanketak_ESP32/`.
+
 ## Get started
 
 **Android app** – Windows: double-click `app/BUILD_APK.bat`; it finds or installs Flutter, Java and the
@@ -61,9 +65,9 @@ Android SDK and produces `Sanketak.apk`. Or download the ready APK from the [`ap
 **Firmware**
 1. Arduino IDE → install the *esp8266* board package and the libraries **TinyGPSPlus**,
    **LiquidCrystal I2C** (Frank de Brabander) and **ArduinoJson** (v7).
-2. In `firmware/Sanketak_ESP8266/`, copy `secrets.h.example` to `secrets.h` and fill in the
+2. In `firmware/Sanketak_ESP8266/` (or `firmware/Sanketak_ESP32/`), copy `secrets.h.example` to `secrets.h` and fill in the
    hotspot name/password and the device key from *App → Settings → Connect the ESP8266*.
-3. Board: **NodeMCU 1.0 (ESP-12E Module)** → Upload. The Serial Monitor (115200) should show
+3. Board: **NodeMCU 1.0 (ESP-12E Module)** (or **ESP32 Dev Module** with the esp32 board package) → Upload. The Serial Monitor (115200) should show
    `POST /_api/device/telemetry -> 200`.
 
 > `secrets.h` is git-ignored. Never commit a real device key.

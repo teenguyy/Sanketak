@@ -10,9 +10,9 @@
   - Reads the NEO-6M GPS (location, speed, satellites)
       * harsh braking / acceleration = big speed change in one second
   - Every 3 seconds sends live data to the Sanketak app (POST /_api/device/telemetry)
-  - On a crash/fall: POST /_api/device/alert, sounds the buzzer + LED and shows
-    "ACCIDENT" on the LCD. The rider has 15 s to tap "I'm OK" in the app; otherwise
-    the guardian gets a push notification with the location.
+  - On a crash/fall: POST /_api/device/alert (retried every 3 s until delivered),
+    sounds the buzzer + LED and shows "ACCIDENT" on the LCD. The rider has 15 s to tap "I'm OK" in the app; otherwise
+    family and emergency contacts get a Telegram alert with the location.
   - Parked mode (set in the app): any movement sends a "moved while parked" alert.
   - "Find my vehicle" in the app beeps the buzzer; app messages show on the LCD.
 
@@ -85,6 +85,10 @@ String lcdMessage = "";
 
 // Alarm state
 bool alarmActive = false;
+bool alertPending = false;          // crash/fall alert not yet confirmed by the server
+char pendingKind[8] = "";
+unsigned long lastAlertTry = 0;
+const unsigned long ALERT_RETRY_MS = 3000;
 unsigned long alarmStartedAt = 0;
 const unsigned long ALARM_MAX_MS = 120000;
 
@@ -161,7 +165,7 @@ void applyServerReply(JsonDocument& res) {
   if (res["buzz"] | false) findMyVehicleBeep();
   // "alarm" stays true while the crash alert is open in the app. It turns false when the
   // rider taps "I'm OK" or the guardian taps "Mark as handled" -> stop the buzzer.
-  if (alarmActive && millis() - alarmStartedAt > 4000 && !(res["alarm"] | false)) {
+  if (alarmActive && !alertPending && millis() - alarmStartedAt > 4000 && !(res["alarm"] | false)) {
     stopAlarm("Alarm cleared");
   }
 }
@@ -191,7 +195,7 @@ void sendTelemetry() {
   }
 }
 
-void sendAlert(const char* kind) {
+bool sendAlert(const char* kind) {
   JsonDocument doc;
   doc["kind"] = kind;
   doc["impactG"] = impactG;
@@ -206,6 +210,16 @@ void sendAlert(const char* kind) {
   JsonDocument res;
   int code = postJson("/_api/device/alert", body, res);
   Serial.printf("Alert %s sent -> %d\n", kind, code);
+  return code == 200;
+}
+
+// Crash/fall alerts are kept and retried every few seconds until the server confirms them,
+// so a weak or missing hotspot never loses an accident.
+void retryPendingAlert() {
+  if (!alertPending || WiFi.status() != WL_CONNECTED) return;
+  if (millis() - lastAlertTry < ALERT_RETRY_MS) return;
+  lastAlertTry = millis();
+  if (sendAlert(pendingKind)) alertPending = false;
 }
 
 // ---------------------------------------------------------------- Alarm / LCD
@@ -223,7 +237,9 @@ void startAlarm(const char* kind) {
   lcd.clear();
   lcd.setCursor(0, 0); lcd.print(strcmp(kind, "fall") == 0 ? "VEHICLE FELL!" : "ACCIDENT!");
   lcd.setCursor(0, 1); lcd.print("Sending alert...");
-  sendAlert(kind);
+  strncpy(pendingKind, kind, sizeof(pendingKind) - 1);
+  alertPending = !sendAlert(kind);
+  lastAlertTry = millis();
 }
 
 void stopAlarm(const char* msg) {
@@ -243,13 +259,15 @@ void runAlarm() {
   if (millis() - lastLcd > 500) {
     lastLcd = millis();
     lcd.setCursor(0, 1);
-    if (t < 15000) {
+    if (alertPending) {
+      lcd.print(WiFi.status() == WL_CONNECTED ? "Sending alert..." : "No net, retrying");
+    } else if (t < 15000) {
       lcd.printf("Tap I'm OK: %2lus ", (15000 - t) / 1000);
     } else {
       lcd.print("Guardian alerted");
     }
   }
-  if (t > ALARM_MAX_MS) stopAlarm("Alarm stopped");
+  if (t > ALARM_MAX_MS && !alertPending) stopAlarm("Alarm stopped");
 }
 
 void updateLcd() {
@@ -358,6 +376,7 @@ void loop() {
   }
 
   if (alarmActive) runAlarm(); else updateLcd();
+  retryPendingAlert();
 
   if (WiFi.status() != WL_CONNECTED && now - lastTelemetry > 10000) {
     WiFi.reconnect();

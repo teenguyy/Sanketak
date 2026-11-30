@@ -1,0 +1,477 @@
+/*
+  Sanketak – IoT Accident Detection & Alert System (ESP32 DevKit version)
+  Team: Ashutosh Yadav, Devanshu, Tanishk Choudhary, Nupur Shree, Prisha Jaggi
+
+  Same behaviour as the ESP8266 sketch, using the ESP32's two cores:
+  - Core 1 (Arduino loop): reads the MPU6050 ~50 times a second, the GPS, runs the
+    LCD / buzzer / LED. Detection never pauses for the network.
+  - Core 0 (network task): sends live data every 3 s and delivers crash/fall alerts.
+    An alert is retried every 3 s until the server confirms it, so a weak hotspot
+    never loses an accident.
+
+  What it does
+  - crash  = total acceleration above the impact threshold (g)
+  - fall   = vehicle leans past the fall angle for 3 seconds
+  - sharp turn = fast rotation (gyro Z) while moving
+  - harsh braking / acceleration = big GPS speed change in one second
+  - POST /_api/device/telemetry every 3 s, POST /_api/device/alert on a crash/fall
+  - The rider has 15 s to tap "I'm OK" in the app; otherwise family and emergency
+    contacts are alerted with the location. The buzzer stops when the app says so.
+  - Parked mode: movement sends a "moved while parked" alert.
+  - "Find my vehicle" beeps the buzzer; app messages show on the LCD.
+
+  Wiring (ESP32 DevKit pin -> module)
+    GPIO21 -> SDA of MPU6050 and LCD I2C backpack
+    GPIO22 -> SCL of MPU6050 and LCD I2C backpack
+    GPIO16 (RX2) -> TX of NEO-6M   (ESP receives here)
+    GPIO17 (TX2) -> RX of NEO-6M   (optional)
+    GPIO25 -> Buzzer +   (buzzer - to GND)
+    GPIO26 -> LED + via 220 ohm resistor (LED - to GND)
+    MPU6050 VCC -> 3V3,  NEO-6M VCC -> 3V3 (or 5V if your module needs it),  LCD VCC -> 5V (VIN)
+    All GND together.
+  Mount the MPU6050 flat, X axis pointing to the front of the vehicle.
+
+  Libraries (Arduino IDE > Library Manager)
+    - TinyGPSPlus (Mikal Hart)
+    - LiquidCrystal I2C (Frank de Brabander)
+    - ArduinoJson (Benoit Blanchon, v7)
+  Board: "ESP32 Dev Module" from the esp32 board package (Espressif).
+*/
+
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <Wire.h>
+#include <TinyGPSPlus.h>
+#include <LiquidCrystal_I2C.h>
+#include <ArduinoJson.h>
+
+// Wi-Fi name/password, server host and device key live in secrets.h (not committed).
+// Copy secrets.h.example to secrets.h and fill it in.
+#include "secrets.h"
+
+// Pins
+const int PIN_SDA    = 21;
+const int PIN_SCL    = 22;
+const int PIN_GPS_RX = 16;
+const int PIN_GPS_TX = 17;
+const int PIN_BUZZER = 25;
+const int PIN_LED    = 26;
+
+// MPU6050
+const uint8_t MPU_ADDR = 0x68;
+const float ACCEL_LSB_PER_G = 4096.0;  // +-8 g range (crashes can exceed +-2 g)
+const float GYRO_LSB_PER_DPS = 65.5;   // +-500 deg/s range
+
+// Timing / detection
+const unsigned long TELEMETRY_EVERY_MS = 3000;
+const unsigned long ALARM_TELEMETRY_MS = 2000;
+const unsigned long ALERT_RETRY_MS     = 3000;
+const unsigned long FALL_HOLD_MS       = 3000;
+const unsigned long ALARM_MAX_MS       = 120000;
+const float HARSH_BRAKE_KMH_PER_S = 12.0;
+const float HARSH_ACCEL_KMH_PER_S = 10.0;
+const float SHARP_TURN_DPS        = 60.0;
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);  // try 0x3F if the screen stays blank
+HardwareSerial gpsSerial(2);
+TinyGPSPlus gps;
+
+// ---------------------------------------------------------------- shared state
+// Written by one core, read by the other: guarded by a spinlock.
+portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+
+struct Snapshot {             // loop -> network task
+  bool fix; double lat, lng; float speed, pitch, roll; int sats;
+  int harshBrakes, harshAccels, sharpTurns;  // counted since the last delivered telemetry
+};
+Snapshot snap = {};
+
+struct PendingAlert {         // loop -> network task (kept until the server confirms)
+  bool waiting; char kind[8]; float impactG, pitch, roll; bool hasLoc; double lat, lng;
+};
+PendingAlert pending = {};
+
+// network task -> loop (settings from the app)
+volatile float impactThresholdG = 2.5;
+volatile int   tiltThresholdDeg = 60;
+volatile bool  parkedMode = false;
+volatile bool  serverAlarm = false;     // crash alert still open in the app
+volatile bool  buzzRequest = false;     // "find my vehicle"
+volatile bool  alertDelivered = false;  // last crash/fall alert reached the server
+char lcdMessage[17] = "";
+
+// loop-only state
+float pitchDeg = 0, rollDeg = 0, gyroZ = 0, impactG = 1.0;
+float lastGpsSpeed = 0;
+unsigned long lastGpsSpeedAt = 0, tiltSince = 0, lastImuRead = 0, lastLcd = 0;
+unsigned long lastTurnAt = 0, lastLongEventAt = 0, lastMotionAlertAt = 0;
+volatile bool alarmActive = false;
+unsigned long alarmStartedAt = 0;
+
+// ---------------------------------------------------------------- MPU6050
+void mpuWrite(uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(reg);
+  Wire.write(val);
+  Wire.endTransmission();
+}
+
+void mpuInit() {
+  mpuWrite(0x6B, 0x00);  // wake up
+  mpuWrite(0x1C, 0x10);  // accel +-8 g
+  mpuWrite(0x1B, 0x08);  // gyro +-500 deg/s
+  mpuWrite(0x1A, 0x03);  // low-pass filter ~44 Hz
+}
+
+void readImu(float dt) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x3B);
+  Wire.endTransmission(false);
+  Wire.requestFrom(MPU_ADDR, (uint8_t)14);
+  if (Wire.available() < 14) return;
+  int16_t rax = (Wire.read() << 8) | Wire.read();
+  int16_t ray = (Wire.read() << 8) | Wire.read();
+  int16_t raz = (Wire.read() << 8) | Wire.read();
+  Wire.read(); Wire.read();  // temperature
+  int16_t rgx = (Wire.read() << 8) | Wire.read();
+  int16_t rgy = (Wire.read() << 8) | Wire.read();
+  int16_t rgz = (Wire.read() << 8) | Wire.read();
+
+  float ax = rax / ACCEL_LSB_PER_G, ay = ray / ACCEL_LSB_PER_G, az = raz / ACCEL_LSB_PER_G;
+  float gx = rgx / GYRO_LSB_PER_DPS, gy = rgy / GYRO_LSB_PER_DPS;
+  gyroZ = rgz / GYRO_LSB_PER_DPS;
+  impactG = sqrt(ax * ax + ay * ay + az * az);
+
+  // Complementary filter: gyro for fast changes, accelerometer for the long-term angle
+  float accPitch = atan2(-ax, sqrt(ay * ay + az * az)) * 180.0 / PI;
+  float accRoll  = atan2(ay, az) * 180.0 / PI;
+  pitchDeg = 0.96 * (pitchDeg + gy * dt) + 0.04 * accPitch;
+  rollDeg  = 0.96 * (rollDeg  + gx * dt) + 0.04 * accRoll;
+}
+
+// ---------------------------------------------------------------- network (core 0)
+int postJson(const char* path, const String& body, JsonDocument& response) {
+  if (WiFi.status() != WL_CONNECTED) return -1;
+  WiFiClientSecure client;
+  client.setInsecure();                 // skips certificate check (OK for a student prototype)
+  HTTPClient http;
+  String url = String("https://") + SERVER_HOST + path;
+  if (!http.begin(client, url)) return -2;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Key", DEVICE_KEY);
+  http.setTimeout(10000);
+  int code = http.POST(body);
+  if (code == 200) {
+    deserializeJson(response, http.getString());
+  } else {
+    Serial.printf("POST %s -> %d %s\n", path, code, http.getString().c_str());
+  }
+  http.end();
+  return code;
+}
+
+void sendTelemetry() {
+  Snapshot s;
+  portENTER_CRITICAL(&mux);
+  s = snap;
+  portEXIT_CRITICAL(&mux);
+
+  JsonDocument doc;
+  if (s.fix) {
+    doc["lat"] = s.lat;
+    doc["lng"] = s.lng;
+  }
+  doc["speedKmh"] = s.speed;
+  doc["pitch"] = s.pitch;
+  doc["roll"] = s.roll;
+  doc["gpsFix"] = s.fix;
+  doc["satellites"] = s.sats;
+  doc["harshBrakes"] = s.harshBrakes;
+  doc["harshAccels"] = s.harshAccels;
+  doc["sharpTurns"] = s.sharpTurns;
+  String body;
+  serializeJson(doc, body);
+
+  JsonDocument res;
+  if (postJson("/_api/device/telemetry", body, res) != 200) return;
+
+  portENTER_CRITICAL(&mux);
+  snap.harshBrakes -= s.harshBrakes;   // delivered: keep only events counted since
+  snap.harshAccels -= s.harshAccels;
+  snap.sharpTurns  -= s.sharpTurns;
+  portEXIT_CRITICAL(&mux);
+
+  if (res["impactThreshold"].is<float>()) impactThresholdG = res["impactThreshold"].as<float>();
+  if (res["tiltThreshold"].is<int>())     tiltThresholdDeg = res["tiltThreshold"].as<int>();
+  parkedMode = res["parked"] | false;
+  serverAlarm = res["alarm"] | false;
+  if (res["buzz"] | false) buzzRequest = true;
+  const char* msg = res["lcd"] | "";
+  portENTER_CRITICAL(&mux);
+  strncpy(lcdMessage, msg, sizeof(lcdMessage) - 1);
+  lcdMessage[sizeof(lcdMessage) - 1] = 0;
+  portEXIT_CRITICAL(&mux);
+}
+
+bool sendPendingAlert() {
+  PendingAlert a;
+  portENTER_CRITICAL(&mux);
+  a = pending;
+  portEXIT_CRITICAL(&mux);
+  if (!a.waiting) return true;
+
+  JsonDocument doc;
+  doc["kind"] = a.kind;
+  doc["impactG"] = a.impactG;
+  doc["pitch"] = a.pitch;
+  doc["roll"] = a.roll;
+  if (a.hasLoc) {
+    doc["lat"] = a.lat;
+    doc["lng"] = a.lng;
+  }
+  String body;
+  serializeJson(doc, body);
+  JsonDocument res;
+  int code = postJson("/_api/device/alert", body, res);
+  Serial.printf("Alert %s -> %d\n", a.kind, code);
+  if (code != 200) return false;          // try again in a few seconds
+  portENTER_CRITICAL(&mux);
+  pending.waiting = false;
+  portEXIT_CRITICAL(&mux);
+  if (strcmp(a.kind, "motion") != 0) {
+    serverAlarm = true;                    // the app now holds the alarm open
+    alertDelivered = true;
+  }
+  return true;
+}
+
+void networkTask(void*) {
+  unsigned long lastTelemetry = 0, lastAlertTry = 0, lastWifiTry = 0;
+  for (;;) {
+    unsigned long now = millis();
+    if (WiFi.status() != WL_CONNECTED) {
+      if (now - lastWifiTry > 10000) {
+        lastWifiTry = now;
+        WiFi.disconnect();
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      }
+    } else {
+      bool waiting;
+      portENTER_CRITICAL(&mux);
+      waiting = pending.waiting;
+      portEXIT_CRITICAL(&mux);
+      // Alerts first: retry every few seconds until delivered
+      if (waiting && now - lastAlertTry >= ALERT_RETRY_MS) {
+        lastAlertTry = now;
+        sendPendingAlert();
+      }
+      unsigned long every = alarmActive ? ALARM_TELEMETRY_MS : TELEMETRY_EVERY_MS;
+      if (now - lastTelemetry >= every) {
+        lastTelemetry = now;
+        sendTelemetry();
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+// ---------------------------------------------------------------- alarm / LCD (core 1)
+void queueAlert(const char* kind) {
+  portENTER_CRITICAL(&mux);
+  pending.waiting = true;
+  strncpy(pending.kind, kind, sizeof(pending.kind) - 1);
+  pending.kind[sizeof(pending.kind) - 1] = 0;
+  pending.impactG = impactG;
+  pending.pitch = pitchDeg;
+  pending.roll = rollDeg;
+  pending.hasLoc = snap.fix;
+  pending.lat = snap.lat;
+  pending.lng = snap.lng;
+  portEXIT_CRITICAL(&mux);
+}
+
+void findMyVehicleBeep() {
+  for (int i = 0; i < 6; i++) {
+    digitalWrite(PIN_BUZZER, HIGH); digitalWrite(PIN_LED, HIGH); delay(150);
+    digitalWrite(PIN_BUZZER, LOW);  digitalWrite(PIN_LED, LOW);  delay(150);
+  }
+}
+
+void startAlarm(const char* kind) {
+  if (alarmActive) return;
+  alarmActive = true;
+  alarmStartedAt = millis();
+  alertDelivered = false;
+  serverAlarm = false;
+  lcd.clear();
+  lcd.setCursor(0, 0); lcd.print(strcmp(kind, "fall") == 0 ? "VEHICLE FELL!" : "ACCIDENT!");
+  lcd.setCursor(0, 1); lcd.print("Sending alert...");
+  queueAlert(kind);
+}
+
+void stopAlarm(const char* msg) {
+  alarmActive = false;
+  digitalWrite(PIN_BUZZER, LOW);
+  digitalWrite(PIN_LED, LOW);
+  lcd.clear();
+  lcd.setCursor(0, 0); lcd.print(msg);
+  delay(1500);
+  lcd.clear();
+}
+
+void runAlarm() {
+  unsigned long t = millis() - alarmStartedAt;
+  bool on = (t / 250) % 2 == 0;  // fast beep
+  digitalWrite(PIN_BUZZER, on);
+  digitalWrite(PIN_LED, on);
+  if (millis() - lastLcd > 500) {
+    lastLcd = millis();
+    lcd.setCursor(0, 1);
+    if (!alertDelivered) {
+      lcd.print(WiFi.status() == WL_CONNECTED ? "Sending alert..." : "No net, retrying");
+    } else if (t < 15000) {
+      lcd.printf("Tap I'm OK: %2lus ", (15000 - t) / 1000);
+    } else {
+      lcd.print("Family alerted  ");
+    }
+  }
+  // Stop only once the alert reached the server and the app closed it
+  // ("I'm OK" or "Mark as handled"), or after 2 minutes.
+  if (alertDelivered && !serverAlarm && t > 4000) stopAlarm("Alarm cleared");
+  else if (t > ALARM_MAX_MS) stopAlarm("Alarm stopped");
+}
+
+void updateLcd() {
+  if (millis() - lastLcd < 1000) return;
+  lastLcd = millis();
+  char line[17];
+  char msg[17];
+  portENTER_CRITICAL(&mux);
+  int kmh = (int)snap.speed;
+  int sats = snap.sats;
+  bool fix = snap.fix;
+  strncpy(msg, lcdMessage, sizeof(msg));
+  portEXIT_CRITICAL(&mux);
+  snprintf(line, sizeof(line), "%3dkm/h %s%2d%s", kmh, fix ? "GPS" : "gps", sats,
+           WiFi.status() == WL_CONNECTED ? " W" : " -");
+  lcd.setCursor(0, 0); lcd.print(line);
+  if (msg[0]) {
+    snprintf(line, sizeof(line), "%-16s", msg);
+  } else if (parkedMode) {
+    snprintf(line, sizeof(line), "PARKED P%+3d R%+3d", (int)pitchDeg, (int)rollDeg);
+  } else {
+    snprintf(line, sizeof(line), "P:%+4d R:%+4d OK", (int)pitchDeg, (int)rollDeg);
+  }
+  lcd.setCursor(0, 1); lcd.print(line);
+}
+
+// ---------------------------------------------------------------- detection (core 1)
+void updateSnapshot() {
+  bool fix = gps.location.isValid() && gps.location.age() < 5000;
+  portENTER_CRITICAL(&mux);
+  snap.fix = fix;
+  if (fix) {
+    snap.lat = gps.location.lat();
+    snap.lng = gps.location.lng();
+  }
+  snap.speed = gps.speed.isValid() ? gps.speed.kmph() : 0;
+  snap.sats = gps.satellites.isValid() ? (int)gps.satellites.value() : 0;
+  snap.pitch = pitchDeg;
+  snap.roll = rollDeg;
+  portEXIT_CRITICAL(&mux);
+}
+
+void countEvent(int Snapshot::*field) {
+  portENTER_CRITICAL(&mux);
+  snap.*field += 1;
+  portEXIT_CRITICAL(&mux);
+}
+
+void detectEvents() {
+  unsigned long now = millis();
+  float speed = gps.speed.isValid() ? gps.speed.kmph() : 0;
+  bool parked = parkedMode;
+
+  // 1. Crash: sudden impact well above normal riding forces
+  if (impactG >= impactThresholdG && !parked) {
+    startAlarm("crash");
+    return;
+  }
+  // 2. Fall: leaning past the fall angle for 3 seconds
+  int tilt = tiltThresholdDeg;
+  if (fabs(rollDeg) >= tilt || fabs(pitchDeg) >= tilt) {
+    if (tiltSince == 0) tiltSince = now;
+    if (now - tiltSince >= FALL_HOLD_MS && !parked) { startAlarm("fall"); return; }
+  } else {
+    tiltSince = 0;
+  }
+  // 3. Parked mode: any real movement is suspicious (at most once a minute)
+  if (parked && (fabs(impactG - 1.0) > 0.3 || fabs(gyroZ) > 30) && now - lastMotionAlertAt > 60000) {
+    lastMotionAlertAt = now;
+    queueAlert("motion");
+    findMyVehicleBeep();
+  }
+  // 4. Sharp turn (counted at most once every 2 s)
+  if (speed > 15 && fabs(gyroZ) > SHARP_TURN_DPS && now - lastTurnAt > 2000) {
+    lastTurnAt = now;
+    countEvent(&Snapshot::sharpTurns);
+  }
+  // 5. Harsh braking / acceleration from GPS speed change per second
+  if (gps.speed.isUpdated()) {
+    if (lastGpsSpeedAt > 0) {
+      float dt = (now - lastGpsSpeedAt) / 1000.0;
+      if (dt > 0.5 && dt < 3) {
+        float rate = (speed - lastGpsSpeed) / dt;  // km/h per second
+        if (now - lastLongEventAt > 2000) {
+          if (rate <= -HARSH_BRAKE_KMH_PER_S) { countEvent(&Snapshot::harshBrakes); lastLongEventAt = now; }
+          else if (rate >= HARSH_ACCEL_KMH_PER_S) { countEvent(&Snapshot::harshAccels); lastLongEventAt = now; }
+        }
+      }
+    }
+    lastGpsSpeed = speed;
+    lastGpsSpeedAt = now;
+  }
+}
+
+// ---------------------------------------------------------------- setup / loop
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_BUZZER, OUTPUT);
+  pinMode(PIN_LED, OUTPUT);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  lcd.init();
+  lcd.backlight();
+  lcd.print("Sanketak");
+  lcd.setCursor(0, 1); lcd.print("Starting...");
+  gpsSerial.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+  mpuInit();
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // connects in the background; detection starts now
+  xTaskCreatePinnedToCore(networkTask, "net", 12288, nullptr, 1, nullptr, 0);
+
+  delay(500);
+  lcd.clear();
+  lastImuRead = millis();
+}
+
+void loop() {
+  while (gpsSerial.available()) gps.encode(gpsSerial.read());
+
+  unsigned long now = millis();
+  if (now - lastImuRead >= 20) {  // ~50 Hz
+    readImu((now - lastImuRead) / 1000.0);
+    lastImuRead = now;
+    updateSnapshot();
+    if (!alarmActive) detectEvents();
+  }
+
+  if (buzzRequest && !alarmActive) {
+    buzzRequest = false;
+    findMyVehicleBeep();
+  }
+
+  if (alarmActive) runAlarm(); else updateLcd();
+  delay(1);
+}
