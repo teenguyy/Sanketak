@@ -58,8 +58,8 @@ All grounds together. Mount the MPU6050 flat, X axis pointing forward.
 **Using an ESP32 DevKit instead?** SDA → GPIO21, SCL → GPIO22, GPS TX → GPIO16, GPS RX → GPIO17,
 buzzer → GPIO25, LED → GPIO26. Board: *ESP32 Dev Module*. Use `firmware/Sanketak_ESP32/`.
 
-**Using an ESP32-C3 Super Mini?** SDA → GPIO6, SCL → GPIO7, GPS TX → GPIO20, GPS RX → GPIO21,
-LED → GPIO4 (via 220 Ω), buzzer → GPIO3 (optional). MPU6050 and GPS VCC → 3.3V, LCD VCC → 5V.
+**Using an ESP32-C3 Super Mini?** SDA → GPIO2, SCL → GPIO1, GPS TX → GPIO7, GPS RX → GPIO8,
+buzzer → GPIO9 (optional, no LED). MPU6050 and GPS VCC → 3.3V, LCD VCC → 5V.
 Board: *ESP32C3 Dev Module*, Tools → USB CDC On Boot → *Enabled*. Use `firmware/Sanketak_ESP32C3/`.
 
 ## Get started

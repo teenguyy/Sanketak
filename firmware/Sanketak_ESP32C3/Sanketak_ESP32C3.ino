@@ -19,14 +19,15 @@
   - "Find my vehicle" beeps the buzzer; app messages show on the LCD.
 
   Wiring (ESP32-C3 Super Mini pin -> module)
-    GPIO6  -> SDA of MPU6050 and LCD I2C backpack
-    GPIO7  -> SCL of MPU6050 and LCD I2C backpack
-    GPIO20 (RX) -> TX of NEO-6M   (ESP receives here)
-    GPIO21 (TX) -> RX of NEO-6M   (optional)
-    GPIO4  -> LED + via 220 ohm resistor (LED - to GND)
-    GPIO3  -> Buzzer +  (optional; leave empty if you have no buzzer)
+    GPIO2 -> SDA of MPU6050 and LCD I2C backpack
+    GPIO1 -> SCL of MPU6050 and LCD I2C backpack
+    GPIO7 -> TX of NEO-6M   (ESP receives here)
+    GPIO8 -> RX of NEO-6M   (optional)
+    GPIO9 -> Buzzer +  (buzzer - to GND). GPIO9 is the BOOT pin: if the board
+             does not start with the buzzer fitted, move the buzzer to GPIO3
+             and set PIN_BUZZER = 3.
+    No LED (PIN_LED = -1).
     3.3V -> MPU6050 VCC and NEO-6M VCC,   5V -> LCD VCC,   all GND together.
-  Avoid GPIO2, GPIO8 (on-board LED) and GPIO9 (BOOT button): they are boot pins.
   Mount the MPU6050 flat, X axis pointing to the front of the vehicle.
 
   Libraries (Arduino IDE > Library Manager)
@@ -35,7 +36,7 @@
     - ArduinoJson (Benoit Blanchon, v7)
   Board: "ESP32C3 Dev Module" (or "Nologo ESP32C3 Super Mini") from the esp32
   board package by Espressif. Tools > USB CDC On Boot: "Enabled" (needed for the
-  Serial Monitor, because GPIO20/21 are used for the GPS).
+  Serial Monitor).
 */
 
 #include <WiFi.h>
@@ -51,12 +52,15 @@
 #include "secrets.h"
 
 // Pins
-const int PIN_SDA    = 6;
-const int PIN_SCL    = 7;
-const int PIN_GPS_RX = 20;
-const int PIN_GPS_TX = 21;
-const int PIN_BUZZER = 3;   // optional
-const int PIN_LED    = 4;
+const int PIN_SDA    = 2;
+const int PIN_SCL    = 1;
+const int PIN_GPS_RX = 7;   // ESP receives here  <- GPS TX
+const int PIN_GPS_TX = 8;   // ESP sends here     -> GPS RX (optional)
+const int PIN_BUZZER = 9;   // -1 if no buzzer
+const int PIN_LED    = -1;  // -1 = no LED fitted
+
+// Writes a pin only if it is fitted (pin number >= 0).
+void setOut(int pin, int value) { if (pin >= 0) digitalWrite(pin, value); }
 
 // MPU6050
 const uint8_t MPU_ADDR = 0x68;
@@ -293,8 +297,8 @@ void queueAlert(const char* kind) {
 
 void findMyVehicleBeep() {
   for (int i = 0; i < 6; i++) {
-    digitalWrite(PIN_BUZZER, HIGH); digitalWrite(PIN_LED, HIGH); delay(150);
-    digitalWrite(PIN_BUZZER, LOW);  digitalWrite(PIN_LED, LOW);  delay(150);
+    setOut(PIN_BUZZER, HIGH); setOut(PIN_LED, HIGH); delay(150);
+    setOut(PIN_BUZZER, LOW);  setOut(PIN_LED, LOW);  delay(150);
   }
 }
 
@@ -312,8 +316,8 @@ void startAlarm(const char* kind) {
 
 void stopAlarm(const char* msg) {
   alarmActive = false;
-  digitalWrite(PIN_BUZZER, LOW);
-  digitalWrite(PIN_LED, LOW);
+  setOut(PIN_BUZZER, LOW);
+  setOut(PIN_LED, LOW);
   lcd.clear();
   lcd.setCursor(0, 0); lcd.print(msg);
   delay(1500);
@@ -323,8 +327,8 @@ void stopAlarm(const char* msg) {
 void runAlarm() {
   unsigned long t = millis() - alarmStartedAt;
   bool on = (t / 250) % 2 == 0;  // fast beep
-  digitalWrite(PIN_BUZZER, on);
-  digitalWrite(PIN_LED, on);
+  setOut(PIN_BUZZER, on);
+  setOut(PIN_LED, on);
   if (millis() - lastLcd > 500) {
     lastLcd = millis();
     lcd.setCursor(0, 1);
@@ -437,8 +441,8 @@ void detectEvents() {
 // ---------------------------------------------------------------- setup / loop
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_BUZZER, OUTPUT);
-  pinMode(PIN_LED, OUTPUT);
+  if (PIN_BUZZER >= 0) { pinMode(PIN_BUZZER, OUTPUT); setOut(PIN_BUZZER, LOW); }
+  if (PIN_LED >= 0)    { pinMode(PIN_LED, OUTPUT);    setOut(PIN_LED, LOW); }
   Wire.begin(PIN_SDA, PIN_SCL);
   lcd.init();
   lcd.backlight();
