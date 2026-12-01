@@ -37,6 +37,7 @@ Sanketak server (https://sanketak.floot.app)
 | `app/` | Flutter Android app (live dashboard, accident screen, contacts, trips, alerts, settings) |
 | `firmware/Sanketak_ESP8266/` | Arduino sketch for the NodeMCU ESP8266 (the board in our build) |
 | `firmware/Sanketak_ESP32/` | Same firmware for an ESP32 DevKit (network on its own core, so detection never pauses) |
+| `firmware/Sanketak_ESP32C3/` | Same firmware for the ESP32-C3 Super Mini |
 | `docs/` | Device API reference and the project presentation |
 | `.github/workflows/` | Builds the Android APK on every push; the latest APK is on the `apk` branch |
 
@@ -57,6 +58,10 @@ All grounds together. Mount the MPU6050 flat, X axis pointing forward.
 **Using an ESP32 DevKit instead?** SDA → GPIO21, SCL → GPIO22, GPS TX → GPIO16, GPS RX → GPIO17,
 buzzer → GPIO25, LED → GPIO26. Board: *ESP32 Dev Module*. Use `firmware/Sanketak_ESP32/`.
 
+**Using an ESP32-C3 Super Mini?** SDA → GPIO6, SCL → GPIO7, GPS TX → GPIO20, GPS RX → GPIO21,
+LED → GPIO4 (via 220 Ω), buzzer → GPIO3 (optional). MPU6050 and GPS VCC → 3.3V, LCD VCC → 5V.
+Board: *ESP32C3 Dev Module*, Tools → USB CDC On Boot → *Enabled*. Use `firmware/Sanketak_ESP32C3/`.
+
 ## Get started
 
 **Android app** – Windows: double-click `app/BUILD_APK.bat`; it finds or installs Flutter, Java and the
@@ -65,7 +70,7 @@ Android SDK and produces `Sanketak.apk`. Or download the ready APK from the [`ap
 **Firmware**
 1. Arduino IDE → install the *esp8266* board package and the libraries **TinyGPSPlus**,
    **LiquidCrystal I2C** (Frank de Brabander) and **ArduinoJson** (v7).
-2. In `firmware/Sanketak_ESP8266/` (or `firmware/Sanketak_ESP32/`), copy `secrets.h.example` to `secrets.h` and fill in the
+2. In `firmware/Sanketak_ESP8266/` (or `firmware/Sanketak_ESP32/`, `firmware/Sanketak_ESP32C3/`), copy `secrets.h.example` to `secrets.h` and fill in the
    hotspot name/password and the device key from *App → Settings → Connect the ESP8266*.
 3. Board: **NodeMCU 1.0 (ESP-12E Module)** (or **ESP32 Dev Module** with the esp32 board package) → Upload. The Serial Monitor (115200) should show
    `POST /_api/device/telemetry -> 200`.
