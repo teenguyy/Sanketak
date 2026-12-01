@@ -84,7 +84,7 @@ const float SHARP_TURN_DPS        = 60.0;
 const uint8_t OLED_ADDR = 0x3C;  // try 0x3D if the screen stays black
 class OledLines : public Print {
  public:
-  Adafruit_SSD1306 d{128, 64, &Wire, -1};
+  Adafruit_SSD1306 d{128, 64, &Wire, -1, 400000UL, 400000UL};  // keep I2C at 400 kHz
   char buf[2][17];
   int cx = 0, cy = 0;
   bool dirty = true, ok = false;
