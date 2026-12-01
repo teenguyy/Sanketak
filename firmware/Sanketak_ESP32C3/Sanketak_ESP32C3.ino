@@ -19,20 +19,20 @@
   - "Find my vehicle" beeps the buzzer; app messages show on the LCD.
 
   Wiring (ESP32-C3 Super Mini pin -> module)
-    GPIO2 -> SDA of MPU6050 and LCD I2C backpack
-    GPIO1 -> SCL of MPU6050 and LCD I2C backpack
+    GPIO2 -> SDA of MPU6050 and OLED
+    GPIO1 -> SCL of MPU6050 and OLED
     GPIO7 -> TX of NEO-6M   (ESP receives here)
     GPIO8 -> RX of NEO-6M   (optional)
     GPIO9 -> Buzzer +  (buzzer - to GND). GPIO9 is the BOOT pin: if the board
              does not start with the buzzer fitted, move the buzzer to GPIO3
              and set PIN_BUZZER = 3.
     No LED (PIN_LED = -1).
-    3.3V -> MPU6050 VCC and NEO-6M VCC,   5V -> LCD VCC,   all GND together.
+    3.3V -> VCC of MPU6050, NEO-6M and OLED,   all GND together.
   Mount the MPU6050 flat, X axis pointing to the front of the vehicle.
 
   Libraries (Arduino IDE > Library Manager)
     - TinyGPSPlus (Mikal Hart)
-    - LiquidCrystal I2C (Frank de Brabander)
+    - Adafruit SSD1306 (Adafruit) + Adafruit GFX Library (installs with it)
     - ArduinoJson (Benoit Blanchon, v7)
   Board: "ESP32C3 Dev Module" (or "Nologo ESP32C3 Super Mini") from the esp32
   board package by Espressif. Tools > USB CDC On Boot: "Enabled" (needed for the
@@ -44,7 +44,8 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <TinyGPSPlus.h>
-#include <LiquidCrystal_I2C.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 #include <ArduinoJson.h>
 
 // Wi-Fi name/password, server host and device key live in secrets.h (not committed).
@@ -77,7 +78,48 @@ const float HARSH_BRAKE_KMH_PER_S = 12.0;
 const float HARSH_ACCEL_KMH_PER_S = 10.0;
 const float SHARP_TURN_DPS        = 60.0;
 
-LiquidCrystal_I2C lcd(0x27, 16, 2);  // try 0x3F if the screen stays blank
+// 0.96" OLED (NFP1315-61A, SSD1306, 128x64, I2C 0x3C).
+// Keeps the old 16x2 "lcd" calls: text goes into a 2-line buffer that is drawn
+// on the OLED at most every 300 ms, so the I2C bus stays free for the MPU6050.
+const uint8_t OLED_ADDR = 0x3C;  // try 0x3D if the screen stays black
+class OledLines : public Print {
+ public:
+  Adafruit_SSD1306 d{128, 64, &Wire, -1};
+  char buf[2][17];
+  int cx = 0, cy = 0;
+  bool dirty = true, ok = false;
+  unsigned long lastDraw = 0;
+  void init() {
+    ok = d.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR);
+    if (!ok) Serial.println("OLED not found - check SDA/SCL and address 0x3C");
+    clear();
+  }
+  void backlight() {}
+  void clear() { memset(buf, ' ', sizeof(buf)); buf[0][16] = buf[1][16] = 0; cx = cy = 0; dirty = true; }
+  void setCursor(int c, int r) { cx = c; cy = r; }
+  size_t write(uint8_t ch) override {
+    if (ch == '\n') { cy++; cx = 0; return 1; }
+    if (cy >= 0 && cy < 2 && cx >= 0 && cx < 16) { buf[cy][cx] = ch; dirty = true; }
+    cx++;
+    return 1;
+  }
+  void show(bool force = false) {
+    if (!ok || !dirty) return;
+    if (!force && millis() - lastDraw < 300) return;
+    lastDraw = millis();
+    dirty = false;
+    d.clearDisplay();
+    d.setTextColor(SSD1306_WHITE);
+    d.setTextSize(1);
+    d.setCursor(0, 0);
+    d.print("SANKETAK");
+    d.drawFastHLine(0, 11, 128, SSD1306_WHITE);
+    d.setCursor(0, 22); d.print(buf[0]);
+    d.setCursor(0, 44); d.print(buf[1]);
+    d.display();
+  }
+};
+OledLines lcd;
 HardwareSerial gpsSerial(1);  // the C3 has UART0 and UART1 only
 TinyGPSPlus gps;
 
@@ -320,6 +362,7 @@ void stopAlarm(const char* msg) {
   setOut(PIN_LED, LOW);
   lcd.clear();
   lcd.setCursor(0, 0); lcd.print(msg);
+  lcd.show(true);
   delay(1500);
   lcd.clear();
 }
@@ -444,10 +487,12 @@ void setup() {
   if (PIN_BUZZER >= 0) { pinMode(PIN_BUZZER, OUTPUT); setOut(PIN_BUZZER, LOW); }
   if (PIN_LED >= 0)    { pinMode(PIN_LED, OUTPUT);    setOut(PIN_LED, LOW); }
   Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(400000);  // fast I2C so the OLED refresh is short
   lcd.init();
   lcd.backlight();
   lcd.print("Sanketak");
   lcd.setCursor(0, 1); lcd.print("Starting...");
+  lcd.show(true);
   gpsSerial.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
   mpuInit();
 
@@ -477,5 +522,6 @@ void loop() {
   }
 
   if (alarmActive) runAlarm(); else updateLcd();
+  lcd.show();
   delay(1);
 }
