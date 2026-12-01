@@ -429,9 +429,9 @@ void updateSnapshot() {
   portEXIT_CRITICAL(&mux);
 }
 
-void countEvent(int Snapshot::*field) {
+void countEvent(int &counter) {  // counter is a field of snap
   portENTER_CRITICAL(&mux);
-  snap.*field += 1;
+  counter += 1;
   portEXIT_CRITICAL(&mux);
 }
 
@@ -462,7 +462,7 @@ void detectEvents() {
   // 4. Sharp turn (counted at most once every 2 s)
   if (speed > 15 && fabs(gyroZ) > SHARP_TURN_DPS && now - lastTurnAt > 2000) {
     lastTurnAt = now;
-    countEvent(&Snapshot::sharpTurns);
+    countEvent(snap.sharpTurns);
   }
   // 5. Harsh braking / acceleration from GPS speed change per second
   if (gps.speed.isUpdated()) {
@@ -471,8 +471,8 @@ void detectEvents() {
       if (dt > 0.5 && dt < 3) {
         float rate = (speed - lastGpsSpeed) / dt;  // km/h per second
         if (now - lastLongEventAt > 2000) {
-          if (rate <= -HARSH_BRAKE_KMH_PER_S) { countEvent(&Snapshot::harshBrakes); lastLongEventAt = now; }
-          else if (rate >= HARSH_ACCEL_KMH_PER_S) { countEvent(&Snapshot::harshAccels); lastLongEventAt = now; }
+          if (rate <= -HARSH_BRAKE_KMH_PER_S) { countEvent(snap.harshBrakes); lastLongEventAt = now; }
+          else if (rate >= HARSH_ACCEL_KMH_PER_S) { countEvent(snap.harshAccels); lastLongEventAt = now; }
         }
       }
     }
