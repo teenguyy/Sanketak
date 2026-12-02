@@ -60,11 +60,26 @@ const int PIN_GPS_TX = 8;   // ESP sends here     -> GPS RX (optional)
 const int PIN_BUZZER = 9;   // -1 if no buzzer
 const int PIN_LED    = -1;  // -1 = no LED fitted
 
+// Buzzer type: ACTIVE buzzer beeps by itself when powered (sealed bottom, sticker on top).
+// PASSIVE buzzer only clicks unless it gets a tone (green PCB visible underneath).
+// If the buzzer only clicks once, set this to true.
+const bool BUZZER_IS_PASSIVE = false;
+
 // Writes a pin only if it is fitted (pin number >= 0).
 void setOut(int pin, int value) { if (pin >= 0) digitalWrite(pin, value); }
 
+// Turns the buzzer on/off for both buzzer types (only acts when the state changes).
+void buzz(bool on) {
+  static int last = -1;
+  if (PIN_BUZZER < 0 || last == (int)on) return;
+  last = on;
+  if (BUZZER_IS_PASSIVE) { if (on) tone(PIN_BUZZER, 2700); else noTone(PIN_BUZZER); }
+  else digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+}
+
 // MPU6050
-const uint8_t MPU_ADDR = 0x68;
+uint8_t MPU_ADDR = 0x68;   // set to 0x69 automatically if AD0 is high
+bool mpuOk = false;
 const float ACCEL_LSB_PER_G = 4096.0;  // +-8 g range (crashes can exceed +-2 g)
 const float GYRO_LSB_PER_DPS = 65.5;   // +-500 deg/s range
 
@@ -81,7 +96,7 @@ const float SHARP_TURN_DPS        = 60.0;
 // 0.96" OLED (NFP1315-61A, SSD1306, 128x64, I2C 0x3C).
 // Keeps the old 16x2 "lcd" calls: text goes into a 2-line buffer that is drawn
 // on the OLED at most every 300 ms, so the I2C bus stays free for the MPU6050.
-const uint8_t OLED_ADDR = 0x3C;  // try 0x3D if the screen stays black
+// The address is found automatically at start-up (0x3C or 0x3D).
 class OledLines : public Print {
  public:
   Adafruit_SSD1306 d{128, 64, &Wire, -1, 400000UL, 400000UL};  // keep I2C at 400 kHz
@@ -89,9 +104,12 @@ class OledLines : public Print {
   int cx = 0, cy = 0;
   bool dirty = true, ok = false;
   unsigned long lastDraw = 0;
-  void init() {
-    ok = d.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR);
-    if (!ok) Serial.println("OLED not found - check SDA/SCL and address 0x3C");
+  void init(uint8_t addr) {
+    // last argument false: the library must NOT call Wire.begin() again,
+    // otherwise the C3 would switch I2C to its default pins (8/9).
+    ok = addr && d.begin(SSD1306_SWITCHCAPVCC, addr, true, false);
+    Serial.printf("OLED %s (0x%02X)\n", ok ? "OK" : "NOT working", addr);
+    if (ok) { d.setRotation(0); d.clearDisplay(); d.display(); }
     clear();
   }
   void backlight() {}
@@ -171,6 +189,7 @@ void mpuInit() {
 }
 
 void readImu(float dt) {
+  if (!mpuOk) return;
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(0x3B);
   Wire.endTransmission(false);
@@ -240,7 +259,9 @@ void sendTelemetry() {
   serializeJson(doc, body);
 
   JsonDocument res;
+  static bool firstOk = true;
   if (postJson("/_api/device/telemetry", body, res) != 200) return;
+  if (firstOk) { firstOk = false; Serial.println("Server OK - device is online in the app"); }
 
   portENTER_CRITICAL(&mux);
   snap.harshBrakes -= s.harshBrakes;   // delivered: keep only events counted since
@@ -294,13 +315,23 @@ bool sendPendingAlert() {
 
 void networkTask(void*) {
   unsigned long lastTelemetry = 0, lastAlertTry = 0, lastWifiTry = 0;
+  bool wasConnected = false;
   for (;;) {
     unsigned long now = millis();
-    if (WiFi.status() != WL_CONNECTED) {
+    bool connected = WiFi.status() == WL_CONNECTED;
+    if (connected != wasConnected) {
+      wasConnected = connected;
+      if (connected) Serial.printf("WiFi connected, IP %s\n", WiFi.localIP().toString().c_str());
+      else Serial.println("WiFi disconnected");
+    }
+    if (!connected) {
       if (now - lastWifiTry > 10000) {
         lastWifiTry = now;
-        WiFi.disconnect();
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        if (WIFI_SSID[0]) {
+          Serial.printf("Connecting to WiFi \"%s\"...\n", WIFI_SSID);
+          WiFi.disconnect();
+          WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        }
       }
     } else {
       bool waiting;
@@ -339,8 +370,8 @@ void queueAlert(const char* kind) {
 
 void findMyVehicleBeep() {
   for (int i = 0; i < 6; i++) {
-    setOut(PIN_BUZZER, HIGH); setOut(PIN_LED, HIGH); delay(150);
-    setOut(PIN_BUZZER, LOW);  setOut(PIN_LED, LOW);  delay(150);
+    buzz(true); setOut(PIN_LED, HIGH); delay(150);
+    buzz(false);  setOut(PIN_LED, LOW);  delay(150);
   }
 }
 
@@ -358,7 +389,7 @@ void startAlarm(const char* kind) {
 
 void stopAlarm(const char* msg) {
   alarmActive = false;
-  setOut(PIN_BUZZER, LOW);
+  buzz(false);
   setOut(PIN_LED, LOW);
   lcd.clear();
   lcd.setCursor(0, 0); lcd.print(msg);
@@ -370,7 +401,7 @@ void stopAlarm(const char* msg) {
 void runAlarm() {
   unsigned long t = millis() - alarmStartedAt;
   bool on = (t / 250) % 2 == 0;  // fast beep
-  setOut(PIN_BUZZER, on);
+  buzz(on);
   setOut(PIN_LED, on);
   if (millis() - lastLcd > 500) {
     lastLcd = millis();
@@ -481,23 +512,55 @@ void detectEvents() {
   }
 }
 
+// ---------------------------------------------------------------- start-up checks
+bool i2cFound(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+void i2cScan() {
+  Serial.print("I2C devices found:");
+  int n = 0;
+  for (uint8_t a = 1; a < 127; a++) if (i2cFound(a)) { Serial.printf(" 0x%02X", a); n++; }
+  Serial.println(n ? "" : " none - check SDA (GPIO2), SCL (GPIO1), 3.3V and GND");
+}
+
 // ---------------------------------------------------------------- setup / loop
 void setup() {
   Serial.begin(115200);
-  if (PIN_BUZZER >= 0) { pinMode(PIN_BUZZER, OUTPUT); setOut(PIN_BUZZER, LOW); }
+  delay(1500);  // time for the Serial Monitor to connect (USB CDC)
+  Serial.println("\n=== Sanketak starting ===");
+  if (PIN_BUZZER >= 0) { pinMode(PIN_BUZZER, OUTPUT); digitalWrite(PIN_BUZZER, LOW); }
   if (PIN_LED >= 0)    { pinMode(PIN_LED, OUTPUT);    setOut(PIN_LED, LOW); }
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.setClock(400000);  // fast I2C so the OLED refresh is short
-  lcd.init();
+  i2cScan();
+
+  uint8_t oledAddr = i2cFound(0x3C) ? 0x3C : (i2cFound(0x3D) ? 0x3D : 0);
+  lcd.init(oledAddr);
   lcd.backlight();
   lcd.print("Sanketak");
   lcd.setCursor(0, 1); lcd.print("Starting...");
   lcd.show(true);
   gpsSerial.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
-  mpuInit();
+  if (i2cFound(0x68)) MPU_ADDR = 0x68;
+  else if (i2cFound(0x69)) MPU_ADDR = 0x69;
+  mpuOk = i2cFound(MPU_ADDR);
+  Serial.printf("MPU6050 %s (0x%02X)\n", mpuOk ? "OK" : "NOT found - check its wires", MPU_ADDR);
+  if (mpuOk) mpuInit();
+
+  // Two short beeps = buzzer works
+  for (int i = 0; i < 2; i++) { buzz(true); delay(120); buzz(false); delay(120); }
+
+  if (!WIFI_SSID[0]) {
+    Serial.println("WIFI_SSID is empty - put your hotspot name and password at the top of the code");
+    lcd.setCursor(0, 1); lcd.print("Set WiFi in code");
+    lcd.show(true);
+    delay(1500);
+  }
 
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // connects in the background; detection starts now
+  if (WIFI_SSID[0]) WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // connects in the background; detection starts now
   xTaskCreate(networkTask, "net", 12288, nullptr, 1, nullptr);  // single core
 
   delay(500);
